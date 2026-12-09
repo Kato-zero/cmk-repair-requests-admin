@@ -61,7 +61,7 @@
   /* Stats */
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 16px 14px; }
   .stat { background: var(--card); border-radius: 12px; padding: 12px 14px; }
-  .stat .n { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .stat .n { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .stat .l { font-size: 12px; color: var(--text2); margin-top: 2px; }
 
   /* Search & segments */
@@ -137,6 +137,7 @@
   .kv:last-child { border-bottom: 0; }
   .kv span { color: var(--text2); flex: none; }
   .kv b { font-weight: 500; text-align: right; }
+  .kv b.acc { color: var(--accent); font-weight: 600; }
   .act { display: flex; align-items: center; gap: 12px; padding: 13px 16px; font-size: 17px; color: var(--accent); border-bottom: .5px solid var(--sep); }
   .act:last-child { border-bottom: 0; }
   .act:active { background: var(--fill); }
@@ -154,7 +155,6 @@
   .switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15); transition: transform .25s cubic-bezier(.32,.72,0,1); }
   .switch input:checked + i { background: var(--green); }
   .switch input:checked + i::after { transform: translateX(20px); }
-  .stat .n { font-size: 19px; }
 
   /* Alert */
   .modal.center .panel { top: 50%; bottom: auto; left: 50%; right: auto; width: 270px; max-width: 86vw; margin: 0;
@@ -244,10 +244,15 @@
 /* ---------- Configuration ----------
    Leave blank to preview requests saved in this browser.
    To connect Supabase, fill in your project URL and anon key, and create a table
-   "repair_requests" with columns: id (uuid, default gen_random_uuid()), ref (text),
-   name, phone, location, description, service, preferred, photo (text),
-   status (text), notes (text), amount (numeric), created_at (timestamptz default now()).
-   Enable Row Level Security and allow staff (authenticated users) to read and update. */
+   "repair_requests" with these columns:
+     id (uuid, default gen_random_uuid()), ref (text), name (text), phone (text),
+     location (text), access (text, nullable), description (text), service (text),
+     preferred (date), photo (text, nullable), status (text), notes (text),
+     amount (numeric), transport_quoted (numeric, nullable, what the customer entered),
+     transport_fee (numeric, nullable, what staff charge), transport_agreed (boolean),
+     paid (boolean, default false), created_at (timestamptz, default now()).
+   Enable Row Level Security. Public (anon) users may insert only. Authenticated staff
+   may read, update and delete. */
 const CONFIG = {
   supabaseUrl: 'https://phcjncjdgqdltiyesvfw.supabase.co',
   supabaseAnonKey: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InBoY2puY2pkZ3FkbHRpeWVzdmZ3Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA1OTk4MDIsImV4cCI6MjEwNjE3NTgwMn0.GUbvA_fV289ccSg4U-Kgl9EtekjYOjaJirwPX_GQG54',
@@ -259,7 +264,7 @@ const CONFIGURED = !!(CONFIG.supabaseUrl && CONFIG.supabaseAnonKey);
 const STATUS = {
   received:    { label: 'New',         cls: 'new' },
   in_progress: { label: 'In progress', cls: 'prog' },
-  done:        { label: 'Completed',   cls: 'done' }
+  done:        { label: 'Done',        cls: 'done' }
 };
 
 const P = {
@@ -268,8 +273,6 @@ const P = {
   chev: '<path d="M9 6l6 6-6 6"/>',
   phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1"/>',
   chat: '<path d="M4 5h16v11H9l-5 4z"/>',
-  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
-  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   inbox: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 2h6l1-2h5"/>'
 };
 const I = Object.fromEntries(Object.entries(P).map(([k, v]) => [k, `<svg viewBox="0 0 24 24" aria-hidden="true">${v}</svg>`]));
@@ -279,13 +282,13 @@ const $$ = s => [...document.querySelectorAll(s)];
 const pad = n => String(n).padStart(2, '0');
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => n === '' || n == null ? '—' : 'ZMW ' + (+n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const money0 = n => 'ZMW ' + Math.round(n).toLocaleString('en-US');
 const dayKey = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const fmt = iso => new Date(iso).toLocaleString('en-US', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-
-const totalOf = r => (+r.amount || 0) + (+r.transport_fee || 0);
-const money0 = n => 'ZMW ' + Math.round(n).toLocaleString('en-US');
 const fmtDay = d => { const [Y, M, D] = String(d).split('-').map(Number); return new Date(Y, M - 1, D).toLocaleDateString('en-US', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }); };
 const num = v => (v === '' || v == null) ? null : +v;
+
+const totalOf = r => (+r.amount || 0) + (+r.transport_fee || 0);
 
 /* ---------- Data layer ---------- */
 let token = null;
@@ -299,6 +302,7 @@ function norm(r) {
     name: r.name || '',
     phone: r.phone || '',
     location: r.location || '',
+    access: r.access || '',
     description: r.description || '',
     service: r.service || 'Laptop repair',
     preferred: r.preferred || '',
@@ -307,7 +311,9 @@ function norm(r) {
     createdAt: r.created_at ?? r.createdAt ?? new Date().toISOString(),
     notes: r.notes || '',
     amount: r.amount ?? '',
+    transport_quoted: +r.transport_quoted || 0,
     transport_fee: +r.transport_fee || 0,
+    transport_agreed: !!r.transport_agreed,
     paid: !!r.paid
   };
 }
@@ -439,7 +445,7 @@ function renderList() {
   const q = query.trim().toLowerCase();
   const list = all
     .filter(r => filter === 'all' || r.status === filter)
-    .filter(r => !q || [r.name, r.phone, r.location, r.ref, r.service].some(v => String(v).toLowerCase().includes(q)))
+    .filter(r => !q || [r.name, r.phone, r.location, r.access, r.ref, r.service].some(v => String(v).toLowerCase().includes(q)))
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   if (!list.length) { host.innerHTML = `<div class="empty">${I.search}<h3>No matches</h3><p>Try another search or filter.</p></div>`; return; }
 
@@ -504,7 +510,8 @@ function renderDetail(ref) {
     <div class="group">
       ${tel ? `<a class="act" href="tel:${esc(tel)}">${I.phone}${esc(r.phone)}</a>` : ''}
       ${wa ? `<a class="act" href="${wa}" target="_blank" rel="noopener">${I.chat}WhatsApp</a>` : ''}
-      <div class="kv"><span>Location</span><b>${esc(r.location)}</b></div>
+      <div class="kv"><span>Address</span><b>${esc(r.location)}</b></div>
+      <div class="kv"><span>Landmark</span><b>${r.access ? esc(r.access) : 'None given'}</b></div>
       <div class="kv"><span>Preferred</span><b>${r.preferred ? fmtDay(r.preferred) : 'Not given'}</b></div>
       <div class="kv"><span>Submitted</span><b>${fmt(r.createdAt)}</b></div>
     </div>
@@ -517,6 +524,8 @@ function renderDetail(ref) {
 
     <div class="form-h">Charges</div>
     <div class="group">
+      <div class="kv"><span>Transport agreed</span><b>${r.transport_agreed ? 'Yes' : 'No'}</b></div>
+      <div class="kv"><span>Customer entered</span><b>${r.transport_quoted ? money(r.transport_quoted) : 'Nothing entered'}</b></div>
       <div class="money-row"><span>Repair fee</span><input type="number" id="dAmount" inputmode="decimal" step="0.01" min="0" placeholder="0.00" value="${r.amount === '' ? '' : esc(r.amount)}"></div>
       <div class="money-row"><span>Transport</span><input type="number" id="dTransport" inputmode="decimal" step="0.01" min="0" placeholder="0 if waived" value="${r.transport_fee ? esc(r.transport_fee) : ''}"></div>
       <div class="kv"><span>Total</span><b class="acc" id="dTotal">${money(totalOf(r))}</b></div>
